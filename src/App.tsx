@@ -1,19 +1,31 @@
 import { useCallback, useRef, useState } from 'react';
+import { CharactersScreen } from './components/CharactersScreen';
+import { EquipmentScreen } from './components/EquipmentScreen';
 import { GameCanvas } from './components/GameCanvas';
 import { GameHUD } from './components/GameHUD';
 import { GameOverOverlay } from './components/GameOverOverlay';
+import { IceCrystalParticles } from './components/IceCrystalShell';
 import { PauseOverlay } from './components/PauseOverlay';
 import { StartOverlay } from './components/StartOverlay';
 import { MyJourneyModal, SettingsModal } from './components/StorybookModals';
 import { VillageScreen } from './components/VillageScreen';
+import { WorldMapScreen } from './components/WorldMapScreen';
 import { PenguinGameEngine } from './game/PenguinGameEngine';
 import { soundEngine } from './game/audio';
 import {
+  DestinationId,
+  EquipmentId,
+  EquipmentSlot,
   GamePhase,
   GameStats,
+  GearAccessoryId,
+  HeadAccessoryId,
   PenguinSkinId,
+  PreviewPose,
   STORAGE_KEYS,
+  ScarfAccessoryId,
   ScarfColor,
+  TrailEffectId,
   VillageItemId,
   VillageProgress,
 } from './types/game';
@@ -63,6 +75,7 @@ const INITIAL_STATS: GameStats = {
   blizzardSurvived: false,
   auroraVisited: false,
   newlyUnlockedAchievements: [],
+  achievementBonusCoins: 0,
   fishBank: 0,
   chapter: 1,
   chapterName: 'The Colony',
@@ -78,6 +91,7 @@ const INITIAL_STATS: GameStats = {
   auroraEnergy: 0,
   auroraDashRemaining: 0,
   sharkDanger: 0,
+  selectedDestination: 'antarctic_home',
 };
 
 const INITIAL_VILLAGE: VillageProgress = {
@@ -88,6 +102,13 @@ const INITIAL_VILLAGE: VillageProgress = {
   unlockedAchievements: [],
   totalRescuedAllTime: 0,
   totalRuns: 0,
+  unlockedDestinations: ['antarctic_home'],
+  selectedDestination: 'antarctic_home',
+  unlockedEquipment: ['scarf_crimson', 'scarf_mustard'],
+  equippedHead: 'none',
+  equippedScarf: 'scarf_crimson',
+  equippedGear: 'none',
+  equippedTrail: 'none',
 };
 
 export default function App() {
@@ -121,7 +142,19 @@ export default function App() {
   const handleChangeScarfColor = useCallback((color: ScarfColor) => {
     setScarfColor(color);
     engineRef.current?.setScarfColor(color);
+    engineRef.current?.buyOrEquipEquipment(
+      color === 'mustard' ? 'scarf_mustard' : 'scarf_crimson'
+    );
   }, []);
+
+  const handleOpenMenuScreen = useCallback(
+    (screen: 'start' | 'map' | 'characters' | 'equipment' | 'shop' | 'village') => {
+      setShowJourneyModal(false);
+      setShowSettingsModal(false);
+      engineRef.current?.setMenuScreen(screen);
+    },
+    []
+  );
 
   const handlePlay = useCallback(() => {
     setShowJourneyModal(false);
@@ -149,16 +182,73 @@ export default function App() {
     engineRef.current?.returnHome();
   }, []);
 
-  const handleExitVillage = useCallback(() => {
-    engineRef.current?.exitVillage();
+  const handleExitSubscreen = useCallback(() => {
+    engineRef.current?.setMenuScreen('start');
   }, []);
 
-  const handleBuyVillageItem = useCallback((id: VillageItemId) => {
-    engineRef.current?.buyVillageItem(id);
+  const handleBuyVillageItem = useCallback((id: VillageItemId): boolean => {
+    return engineRef.current?.buyVillageItem(id) ?? false;
   }, []);
 
-  const handleBuyOrEquipSkin = useCallback((id: PenguinSkinId) => {
-    engineRef.current?.buyOrEquipSkin(id);
+  const handleBuyDestination = useCallback((id: DestinationId): boolean => {
+    return engineRef.current?.buyDestination(id) ?? false;
+  }, []);
+
+  const handleSelectDestination = useCallback((id: DestinationId): boolean => {
+    return engineRef.current?.selectDestination(id) ?? false;
+  }, []);
+
+  const handlePlayDestination = useCallback((id: DestinationId) => {
+    engineRef.current?.selectDestination(id);
+    engineRef.current?.start();
+  }, []);
+
+  const handleBuyOrEquipSkin = useCallback((id: PenguinSkinId): boolean => {
+    return engineRef.current?.buyOrEquipSkin(id) ?? false;
+  }, []);
+
+  const handleBuyOrEquipEquipment = useCallback((id: EquipmentId): boolean => {
+    return engineRef.current?.buyOrEquipEquipment(id) ?? false;
+  }, []);
+
+  const handleUnequipSlot = useCallback((slot: EquipmentSlot) => {
+    engineRef.current?.unequipEquipmentSlot(slot);
+  }, []);
+
+  const handlePreviewSkin = useCallback((skinId?: PenguinSkinId) => {
+    if (!skinId) {
+      engineRef.current?.previewAppearanceTemporary(undefined);
+    } else {
+      engineRef.current?.previewAppearanceTemporary({ skinId });
+    }
+  }, []);
+
+  const handlePreviewEquipment = useCallback(
+    (options?: {
+      head?: HeadAccessoryId;
+      scarf?: ScarfAccessoryId;
+      gear?: GearAccessoryId;
+      trail?: TrailEffectId;
+    }) => {
+      engineRef.current?.previewAppearanceTemporary(options);
+    },
+    []
+  );
+
+  const handleSetPreviewPose = useCallback((pose: PreviewPose) => {
+    engineRef.current?.setPreviewPose(pose);
+  }, []);
+
+  const handleRotatePreview = useCallback((dxPixels: number) => {
+    engineRef.current?.addPreviewYawDelta(dxPixels);
+  }, []);
+
+  const handleSetPreviewYaw = useCallback((yawRadians: number) => {
+    engineRef.current?.setPreviewYaw(yawRadians);
+  }, []);
+
+  const handleResetPreviewYaw = useCallback(() => {
+    engineRef.current?.resetPreviewYaw();
   }, []);
 
   const handleTogglePause = useCallback(() => {
@@ -174,13 +264,21 @@ export default function App() {
       if (!showJourneyModal && !showSettingsModal) {
         engineRef.current?.start();
       }
-    } else {
+    } else if (phase === 'gameover') {
       engineRef.current?.restart();
     }
   }, [phase, showJourneyModal, showSettingsModal]);
 
+  const isMenuAtmosphere =
+    phase === 'start' ||
+    phase === 'map' ||
+    phase === 'characters' ||
+    phase === 'equipment' ||
+    phase === 'shop' ||
+    phase === 'village';
+
   return (
-    <main className="relative w-screen h-dvh overflow-hidden bg-[#8ecae6] select-none">
+    <main className="relative w-screen h-dvh overflow-hidden bg-[#0b2440] select-none">
       <GameCanvas
         engineRef={engineRef}
         phase={phase}
@@ -190,14 +288,22 @@ export default function App() {
         onContextLost={setContextLost}
         onTogglePause={handleTogglePause}
         onStartOrRestart={handleStartOrRestart}
-        onExitVillage={handleExitVillage}
+        onExitVillage={handleExitSubscreen}
       />
+
+      {isMenuAtmosphere && <IceCrystalParticles />}
 
       {phase === 'start' && !showJourneyModal && !showSettingsModal && (
         <StartOverlay
+          village={village}
           onPlay={handlePlay}
-          onOpenJourney={() => setShowJourneyModal(true)}
+          onOpenMap={() => handleOpenMenuScreen('map')}
+          onOpenCharacters={() => handleOpenMenuScreen('characters')}
+          onOpenEquipment={() => handleOpenMenuScreen('equipment')}
+          onOpenShop={() => handleOpenMenuScreen('shop')}
           onOpenSettings={() => setShowSettingsModal(true)}
+          onOpenJourney={() => setShowJourneyModal(true)}
+          onRotatePreview={handleRotatePreview}
         />
       )}
 
@@ -219,10 +325,46 @@ export default function App() {
         />
       )}
 
-      {phase === 'village' && (
+      {phase === 'map' && (
+        <WorldMapScreen
+          village={village}
+          onBack={handleExitSubscreen}
+          onBuyDestination={handleBuyDestination}
+          onSelectDestination={handleSelectDestination}
+          onPlayDestination={handlePlayDestination}
+        />
+      )}
+
+      {phase === 'characters' && (
+        <CharactersScreen
+          village={village}
+          onBack={handleExitSubscreen}
+          onBuyOrEquipSkin={handleBuyOrEquipSkin}
+          onPreviewSkin={handlePreviewSkin}
+          onSetPose={handleSetPreviewPose}
+          onRotatePreview={handleRotatePreview}
+          onResetPreviewYaw={handleResetPreviewYaw}
+        />
+      )}
+
+      {phase === 'equipment' && (
+        <EquipmentScreen
+          village={village}
+          onBack={handleExitSubscreen}
+          onBuyOrEquip={handleBuyOrEquipEquipment}
+          onUnequipSlot={handleUnequipSlot}
+          onPreviewEquipment={handlePreviewEquipment}
+          onSetPose={handleSetPreviewPose}
+          onRotatePreview={handleRotatePreview}
+          onSetPreviewYaw={handleSetPreviewYaw}
+        />
+      )}
+
+      {(phase === 'village' || phase === 'shop') && (
         <VillageScreen
           village={village}
-          onBack={handleExitVillage}
+          onBack={handleExitSubscreen}
+          onOpenEquipment={() => handleOpenMenuScreen('equipment')}
           onBuyItem={handleBuyVillageItem}
           onBuyOrEquipSkin={handleBuyOrEquipSkin}
         />
@@ -257,10 +399,10 @@ export default function App() {
       )}
 
       {contextLost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1b30]/90 p-6 text-center">
-          <div className="max-w-sm bg-[#112640] border border-white/15 rounded-3xl p-6 text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#051224]/90 p-6 text-center">
+          <div className="max-w-sm crystal-panel rounded-3xl p-6 text-white">
             <h2 className="font-display text-xl font-bold">Graphics Context Paused</h2>
-            <p className="mt-2 text-sm text-[#b8d4ec]">
+            <p className="mt-2 text-sm text-[#cbd5e1]">
               WebGL rendering was interrupted by the browser. Reload the page to continue running.
             </p>
           </div>

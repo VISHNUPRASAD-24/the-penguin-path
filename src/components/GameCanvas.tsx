@@ -27,6 +27,12 @@ export function GameCanvas({
 }: GameCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const phaseRef = useRef<GamePhase>(phase);
+  const dragStateRef = useRef<{ active: boolean; pointerId: number; lastX: number }>({
+    active: false,
+    pointerId: -1,
+    lastX: 0,
+  });
+
   const callbacksRef = useRef({
     onPhaseChange,
     onStatsUpdate,
@@ -61,7 +67,6 @@ export function GameCanvas({
     onExitVillage,
   ]);
 
-  // Mount Three.js engine once
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -80,7 +85,6 @@ export function GameCanvas({
     };
   }, [engineRef]);
 
-  // Keyboard controls (Arrows / WASD / Space / P / Escape / R + continuous swim hold)
   useEffect(() => {
     const heldKeys = new Set<string>();
     const syncHeld = (engine: PenguinGameEngine | null) => {
@@ -104,7 +108,14 @@ export function GameCanvas({
       if (e.repeat || !engine) return;
       const currentPhase = phaseRef.current;
 
-      if (key === 'escape' && currentPhase === 'village') {
+      if (
+        key === 'escape' &&
+        (currentPhase === 'village' ||
+          currentPhase === 'shop' ||
+          currentPhase === 'map' ||
+          currentPhase === 'characters' ||
+          currentPhase === 'equipment')
+      ) {
         e.preventDefault();
         callbacksRef.current.onExitVillage();
         return;
@@ -167,7 +178,6 @@ export function GameCanvas({
     };
   }, [engineRef]);
 
-  // Touch swipe controls for mobile
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -211,10 +221,52 @@ export function GameCanvas({
     };
   }, [engineRef]);
 
+  const canRotatePreview =
+    phase === 'start' || phase === 'characters' || phase === 'equipment';
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canRotatePreview) return;
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      lastX: e.clientX,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore unsupported pointer capture
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragStateRef.current;
+    if (!state.active || !canRotatePreview) return;
+    const dx = e.clientX - state.lastX;
+    state.lastX = e.clientX;
+    engineRef.current?.addPreviewYawDelta(dx);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStateRef.current.pointerId === e.pointerId) {
+      dragStateRef.current.active = false;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
   return (
     <div
       ref={mountRef}
-      className="fixed inset-0 w-full h-full z-0"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      className={`fixed inset-0 w-full h-full z-0 ${
+        canRotatePreview ? 'cursor-grab active:cursor-grabbing' : ''
+      }`}
       aria-label="3D Antarctic Penguin Runner Viewport"
     />
   );

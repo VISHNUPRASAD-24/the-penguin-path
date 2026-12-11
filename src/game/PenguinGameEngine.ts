@@ -6,8 +6,16 @@ import {
   AchievementDef,
   ChapterId,
   CollectibleType,
+  DESTINATIONS,
+  DestinationDef,
+  DestinationId,
+  EQUIPMENT_ITEMS,
+  EquipmentId,
+  EquipmentSlot,
   GamePhase,
   GameStats,
+  GearAccessoryId,
+  HeadAccessoryId,
   InputAction,
   LANES,
   LANE_WIDTH,
@@ -17,8 +25,11 @@ import {
   PENGUIN_SKINS,
   PathTheme,
   PenguinSkinId,
+  PreviewPose,
   STORAGE_KEYS,
+  ScarfAccessoryId,
   ScarfColor,
+  TrailEffectId,
   TransitionLandmarkType,
   VILLAGE_ITEMS,
   VillageItemId,
@@ -37,8 +48,7 @@ import {
   SharedAssets,
   UnderwaterChunkProps,
   VillageDiorama,
-  applyPenguinScarfColor,
-  applyPenguinSkin,
+  applyPenguinAppearance,
   OCEAN_FLOOR_Y,
   OCEAN_SURFACE_Y,
   buildBackgroundAvalancheMesh,
@@ -446,6 +456,12 @@ function readStoredScarfColor(): ScarfColor {
 }
 
 function readVillageProgress(): VillageProgress {
+  const validSkinIds = new Set<PenguinSkinId>(PENGUIN_SKINS.map((s) => s.id));
+  const validDestIds = new Set<DestinationId>(DESTINATIONS.map((d) => d.id));
+  const validEquipIds = new Set<EquipmentId>(EQUIPMENT_ITEMS.map((e) => e.id));
+  const fallbackScarf: ScarfAccessoryId =
+    readStoredScarfColor() === 'mustard' ? 'scarf_mustard' : 'scarf_crimson';
+
   const defaults: VillageProgress = {
     fishBank: 0,
     unlockedItems: [],
@@ -454,25 +470,87 @@ function readVillageProgress(): VillageProgress {
     unlockedAchievements: [],
     totalRescuedAllTime: 0,
     totalRuns: 0,
+    unlockedDestinations: ['antarctic_home'],
+    selectedDestination: 'antarctic_home',
+    unlockedEquipment: ['scarf_crimson', 'scarf_mustard'],
+    equippedHead: 'none',
+    equippedScarf: fallbackScarf,
+    equippedGear: 'none',
+    equippedTrail: 'none',
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.VILLAGE);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<VillageProgress>;
+
+    const unlockedSkinsRaw = Array.isArray(parsed.unlockedSkins)
+      ? parsed.unlockedSkins.filter((id): id is PenguinSkinId => validSkinIds.has(id))
+      : [];
+    if (!unlockedSkinsRaw.includes('classic')) unlockedSkinsRaw.unshift('classic');
+
+    const equippedSkin: PenguinSkinId =
+      parsed.equippedSkin && validSkinIds.has(parsed.equippedSkin)
+        ? parsed.equippedSkin
+        : 'classic';
+    if (!unlockedSkinsRaw.includes(equippedSkin)) unlockedSkinsRaw.push(equippedSkin);
+
+    const unlockedDestinationsRaw = Array.isArray(parsed.unlockedDestinations)
+      ? parsed.unlockedDestinations.filter((id): id is DestinationId => validDestIds.has(id))
+      : [];
+    if (!unlockedDestinationsRaw.includes('antarctic_home')) {
+      unlockedDestinationsRaw.unshift('antarctic_home');
+    }
+    const selectedDestination: DestinationId =
+      parsed.selectedDestination &&
+      validDestIds.has(parsed.selectedDestination) &&
+      unlockedDestinationsRaw.includes(parsed.selectedDestination)
+        ? parsed.selectedDestination
+        : 'antarctic_home';
+
+    const unlockedEquipmentRaw = Array.isArray(parsed.unlockedEquipment)
+      ? parsed.unlockedEquipment.filter((id): id is EquipmentId => validEquipIds.has(id))
+      : [];
+    if (!unlockedEquipmentRaw.includes('scarf_crimson')) unlockedEquipmentRaw.push('scarf_crimson');
+    if (!unlockedEquipmentRaw.includes('scarf_mustard')) unlockedEquipmentRaw.push('scarf_mustard');
+
+    const equippedHead: HeadAccessoryId =
+      parsed.equippedHead &&
+      (parsed.equippedHead === 'none' || unlockedEquipmentRaw.includes(parsed.equippedHead))
+        ? parsed.equippedHead
+        : 'none';
+    const equippedScarf: ScarfAccessoryId =
+      parsed.equippedScarf && unlockedEquipmentRaw.includes(parsed.equippedScarf)
+        ? parsed.equippedScarf
+        : fallbackScarf;
+    const equippedGear: GearAccessoryId =
+      parsed.equippedGear &&
+      (parsed.equippedGear === 'none' || unlockedEquipmentRaw.includes(parsed.equippedGear))
+        ? parsed.equippedGear
+        : 'none';
+    const equippedTrail: TrailEffectId =
+      parsed.equippedTrail &&
+      (parsed.equippedTrail === 'none' || unlockedEquipmentRaw.includes(parsed.equippedTrail))
+        ? parsed.equippedTrail
+        : 'none';
+
     return {
       fishBank: typeof parsed.fishBank === 'number' ? Math.max(0, parsed.fishBank) : 0,
       unlockedItems: Array.isArray(parsed.unlockedItems) ? parsed.unlockedItems : [],
-      unlockedSkins:
-        Array.isArray(parsed.unlockedSkins) && parsed.unlockedSkins.length > 0
-          ? parsed.unlockedSkins
-          : ['classic'],
-      equippedSkin: parsed.equippedSkin || 'classic',
+      unlockedSkins: unlockedSkinsRaw,
+      equippedSkin,
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
         ? parsed.unlockedAchievements
         : [],
       totalRescuedAllTime:
         typeof parsed.totalRescuedAllTime === 'number' ? parsed.totalRescuedAllTime : 0,
       totalRuns: typeof parsed.totalRuns === 'number' ? parsed.totalRuns : 0,
+      unlockedDestinations: unlockedDestinationsRaw,
+      selectedDestination,
+      unlockedEquipment: unlockedEquipmentRaw,
+      equippedHead,
+      equippedScarf,
+      equippedGear,
+      equippedTrail,
     };
   } catch {
     return defaults;
@@ -536,6 +614,8 @@ export class PenguinGameEngine {
 
   private penguinRig!: PenguinRig;
   private disposePenguin!: () => void;
+  private showcasePedestal!: THREE.Group;
+  private showcaseCrystalRing!: THREE.Mesh;
   private sharkRig!: SharkRig;
   private oceanSurfaceShaderMat!: THREE.ShaderMaterial;
   private splashRingMesh!: THREE.Mesh;
@@ -637,10 +717,18 @@ export class PenguinGameEngine {
 
   private blizzardSurvived = false;
   private auroraVisited = false;
+  private adventureBranchTaken = false;
   private windX = -0.4;
+  private stageDistanceOffset = 0;
+  private equippedTrailAccum = 0;
+  private previewYaw = Math.PI - 0.34;
+  private previewPose: PreviewPose = 'idle';
+  private previewRunCycle = 0;
+  private previewTrailOverride: TrailEffectId | undefined = undefined;
 
   private villageProgress: VillageProgress = readVillageProgress();
   private newlyUnlockedAchievements: AchievementDef[] = [];
+  private lastAchievementBonusCoins = 0;
 
   private highScore = readStoredInt(STORAGE_KEYS.HIGH_SCORE);
   private bestDistance = readStoredInt(STORAGE_KEYS.BEST_DISTANCE);
@@ -1111,8 +1199,10 @@ export class PenguinGameEngine {
     const { rig, dispose } = createPenguin(this.shadowTex);
     this.penguinRig = rig;
     this.disposePenguin = dispose;
-    applyPenguinSkin(this.penguinRig, this.villageProgress.equippedSkin, this.scarfColor);
+    this.syncPenguinAppearance();
     this.scene.add(this.penguinRig.root);
+
+    this.initShowcasePedestal();
 
     this.sharkRig = createStorybookShark(this.sharedAssets);
     this.sharkRig.group.visible = false;
@@ -1126,6 +1216,112 @@ export class PenguinGameEngine {
     this.disposables.push(splashGeo);
   }
 
+  private initShowcasePedestal(): void {
+    const group = new THREE.Group();
+    group.position.set(0, 0, 0);
+    group.visible = false;
+
+    const baseStoneGeo = new THREE.CylinderGeometry(1.22, 1.42, 0.1, 8);
+    const baseStoneMat = new THREE.MeshStandardMaterial({
+      color: 0x1e4d73,
+      roughness: 0.62,
+      metalness: 0.12,
+    });
+    const baseStone = new THREE.Mesh(baseStoneGeo, baseStoneMat);
+    baseStone.position.y = 0.05;
+    baseStone.receiveShadow = true;
+    group.add(baseStone);
+
+    const crystalCoreGeo = new THREE.CylinderGeometry(1.04, 1.18, 0.11, 8);
+    const crystalCoreMat = new THREE.MeshPhysicalMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0891b2,
+      emissiveIntensity: 0.42,
+      roughness: 0.18,
+      metalness: 0.12,
+      clearcoat: 0.9,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const crystalCore = new THREE.Mesh(crystalCoreGeo, crystalCoreMat);
+    crystalCore.position.y = 0.135;
+    group.add(crystalCore);
+
+    const topSnowGeo = new THREE.CylinderGeometry(0.98, 1.02, 0.06, 16);
+    const topSnowMat = new THREE.MeshStandardMaterial({
+      color: 0xeef9ff,
+      roughness: 0.82,
+      metalness: 0.02,
+    });
+    const topSnow = new THREE.Mesh(topSnowGeo, topSnowMat);
+    topSnow.position.y = 0.19;
+    topSnow.receiveShadow = true;
+    group.add(topSnow);
+
+    const ringGeo = new THREE.TorusGeometry(1.01, 0.024, 10, 36);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.21;
+    group.add(ring);
+    this.showcaseCrystalRing = ring;
+
+    const shardGeo = new THREE.ConeGeometry(0.11, 0.34, 5);
+    const shardMat = new THREE.MeshPhysicalMaterial({
+      color: 0x67e8f9,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 0.36,
+      roughness: 0.15,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.86,
+    });
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2 + 0.26;
+      const shard = new THREE.Mesh(shardGeo, shardMat);
+      shard.position.set(Math.cos(angle) * 1.15, 0.16, Math.sin(angle) * 1.15);
+      shard.rotation.z = -Math.cos(angle) * 0.28;
+      shard.rotation.x = Math.sin(angle) * 0.28;
+      shard.scale.setScalar(i % 2 === 0 ? 1.05 : 0.78);
+      group.add(shard);
+    }
+
+    this.showcasePedestal = group;
+    this.scene.add(group);
+    this.disposables.push(
+      baseStoneGeo,
+      baseStoneMat,
+      crystalCoreGeo,
+      crystalCoreMat,
+      topSnowGeo,
+      topSnowMat,
+      ringGeo,
+      ringMat,
+      shardGeo,
+      shardMat
+    );
+  }
+
+  private syncPenguinAppearance(): void {
+    applyPenguinAppearance(this.penguinRig, {
+      skinId: this.villageProgress.equippedSkin,
+      head: this.villageProgress.equippedHead,
+      scarf: this.villageProgress.equippedScarf,
+      gear: this.villageProgress.equippedGear,
+    });
+  }
+
+  private getSelectedDestinationDef(): DestinationDef {
+    return (
+      DESTINATIONS.find((d) => d.id === this.villageProgress.selectedDestination) ?? DESTINATIONS[0]
+    );
+  }
+
   public getScarfColor(): ScarfColor {
     return this.scarfColor;
   }
@@ -1137,7 +1333,14 @@ export class PenguinGameEngine {
     } catch {
       // Ignore storage error
     }
-    applyPenguinScarfColor(this.penguinRig, color);
+    const scarfId: ScarfAccessoryId = color === 'mustard' ? 'scarf_mustard' : 'scarf_crimson';
+    this.villageProgress = {
+      ...this.villageProgress,
+      equippedScarf: scarfId,
+    };
+    writeVillageProgress(this.villageProgress);
+    this.syncPenguinAppearance();
+    this.onVillageUpdate({ ...this.villageProgress });
   }
 
   private initVillageDiorama(): void {
@@ -1700,15 +1903,21 @@ export class PenguinGameEngine {
     chunk.dStart = (chunkIdx - 1) * CHUNK_LENGTH;
     chunk.dEnd = chunkIdx * CHUNK_LENGTH;
 
-    const dMid = Math.max(0, (chunk.dStart + chunk.dEnd) * 0.5);
+    const dest = this.getSelectedDestinationDef();
+    const dMid = Math.max(0, (chunk.dStart + chunk.dEnd) * 0.5) + this.stageDistanceOffset;
     const { biome, zone, stageIdx, cycleIndex, landmark, sharkChase } =
       this.getStageForDistance(dMid);
-    const prevStage = this.getStageForDistance(Math.max(0, dMid - CHUNK_LENGTH));
-    this.applyChunkZoneStyling(chunk, zone);
+    const prevStage = this.getStageForDistance(
+      Math.max(this.stageDistanceOffset, dMid - CHUNK_LENGTH)
+    );
+    const effectiveZone: MovementZone = safeIntro && zone === 'underwater' ? 'running' : zone;
+    this.applyChunkZoneStyling(chunk, effectiveZone);
 
     // Determine exact ocean entry / submerged swim / ocean exit role
     if (!safeIntro) {
-      if (zone === 'underwater' && prevStage.zone !== 'underwater') {
+      if (dest.id === 'ocean_depths' && chunkIdx === 2) {
+        chunk.oceanRole = 'entry';
+      } else if (zone === 'underwater' && prevStage.zone !== 'underwater') {
         chunk.oceanRole = 'entry';
       } else if (zone === 'underwater') {
         chunk.oceanRole = 'swim';
@@ -2005,10 +2214,11 @@ export class PenguinGameEngine {
         }
         return;
       } else if (
-        (biome === 2 || biome === 4 || biome === 6) &&
-        zone !== 'downhill' &&
-        zone !== 'uphill' &&
-        roll < 0.36
+        (dest.id === 'crystal_caves' && chunkIdx <= 3) ||
+        ((biome === 2 || biome === 4 || biome === 6) &&
+          zone !== 'downhill' &&
+          zone !== 'uphill' &&
+          roll < 0.36)
       ) {
         // Event: Glowing Ice Cave overhead
         chunk.iceCaveGroup = buildGlowingIceCaveMesh(this.sharedAssets);
@@ -2178,33 +2388,75 @@ export class PenguinGameEngine {
     }
   }
 
-  // --- Village & Skin Management (preserved modularly) ---
-  public enterVillage(): void {
-    this.phase = 'village';
-    this.worldTrackGroup.visible = false;
-    this.villageDiorama.group.visible = true;
-    this.villageDiorama.updateVisibility(
-      this.villageProgress.unlockedItems,
-      this.villageProgress.totalRescuedAllTime
-    );
-    this.penguinRig.root.position.set(0, 0, 0.8);
-    this.penguinRig.root.rotation.set(0, 0, 0);
-    this.penguinRig.root.scale.set(1, 1, 1);
-    this.penguinRig.bodyPivot.position.set(0, 0.74, 0);
-    this.penguinRig.bodyPivot.rotation.set(0, 0, 0);
-    this.penguinRig.shieldBubble.visible = false;
+  // --- Menu Screens, World Map, Species, Equipment, & Shop Management ---
+  public setMenuScreen(
+    screen: 'start' | 'map' | 'characters' | 'equipment' | 'shop' | 'village'
+  ): void {
+    const isVillageDiorama = screen === 'shop' || screen === 'village';
+    const isShowcasePedestal = screen === 'characters' || screen === 'equipment';
+    this.phase = screen;
+    this.worldTrackGroup.visible = !isVillageDiorama;
+    this.villageDiorama.group.visible = isVillageDiorama;
+    this.showcasePedestal.visible = isShowcasePedestal;
+    this.sharkRig.group.visible = false;
     this.gameoverChicks.forEach((c) => {
       c.visible = false;
     });
-    this.onPhaseChange('village');
+
+    if (isVillageDiorama) {
+      this.villageDiorama.updateVisibility(
+        this.villageProgress.unlockedItems,
+        this.villageProgress.totalRescuedAllTime
+      );
+      this.penguinRig.root.position.set(0, 0, 0.8);
+      this.penguinRig.root.rotation.set(0, 0, 0);
+      this.penguinRig.root.scale.set(1, 1, 1);
+      this.penguinRig.bodyPivot.position.set(0, 0.74, 0);
+      this.penguinRig.bodyPivot.rotation.set(0, 0, 0);
+      this.penguinRig.headGroup.rotation.set(0, 0, 0);
+      this.penguinRig.shieldBubble.visible = false;
+      this.penguinRig.snowboardGroup.visible = false;
+      this.syncPenguinAppearance();
+    } else {
+      this.penguinRig.root.position.set(0, isShowcasePedestal ? 0.22 : 0, 0);
+      this.penguinRig.shieldBubble.visible = false;
+      this.penguinRig.snowboardGroup.visible = false;
+      if (screen === 'start' || screen === 'map') {
+        this.previewPose = 'idle';
+      }
+      if (isShowcasePedestal) {
+        this.previewYaw = Math.PI - 0.28;
+      }
+      this.previewTrailOverride = undefined;
+      this.syncPenguinAppearance();
+    }
+    this.onPhaseChange(screen);
+    this.emitStats();
+  }
+
+  public addPreviewYawDelta(dxPixels: number): void {
+    this.previewYaw += dxPixels * 0.012;
+  }
+
+  public resetPreviewYaw(): void {
+    this.previewYaw = Math.PI - 0.28;
+  }
+
+  public setPreviewYaw(yawRadians: number): void {
+    this.previewYaw = yawRadians;
+  }
+
+  public setPreviewPose(pose: PreviewPose): void {
+    this.previewPose = pose;
+    this.previewRunCycle = 0;
+  }
+
+  public enterVillage(): void {
+    this.setMenuScreen('village');
   }
 
   public exitVillage(): void {
-    this.villageDiorama.group.visible = false;
-    this.worldTrackGroup.visible = true;
-    this.penguinRig.root.position.set(0, 0, 0);
-    this.phase = 'start';
-    this.onPhaseChange('start');
+    this.setMenuScreen('start');
   }
 
   public buyVillageItem(id: VillageItemId): boolean {
@@ -2228,11 +2480,42 @@ export class PenguinGameEngine {
     return true;
   }
 
+  public buyDestination(id: DestinationId): boolean {
+    if (this.villageProgress.unlockedDestinations.includes(id)) return false;
+    const dest = DESTINATIONS.find((d) => d.id === id);
+    if (!dest || this.villageProgress.fishBank < dest.cost) return false;
+
+    this.villageProgress = {
+      ...this.villageProgress,
+      fishBank: this.villageProgress.fishBank - dest.cost,
+      unlockedDestinations: [...this.villageProgress.unlockedDestinations, id],
+      selectedDestination: id,
+    };
+    writeVillageProgress(this.villageProgress);
+    soundEngine.playPurchase();
+    this.onVillageUpdate({ ...this.villageProgress });
+    this.emitStats();
+    return true;
+  }
+
+  public selectDestination(id: DestinationId): boolean {
+    if (!this.villageProgress.unlockedDestinations.includes(id)) return false;
+    this.villageProgress = {
+      ...this.villageProgress,
+      selectedDestination: id,
+    };
+    writeVillageProgress(this.villageProgress);
+    soundEngine.playPathSelect();
+    this.onVillageUpdate({ ...this.villageProgress });
+    this.emitStats();
+    return true;
+  }
+
   public buyOrEquipSkin(id: PenguinSkinId): boolean {
     if (this.villageProgress.unlockedSkins.includes(id)) {
       this.villageProgress = { ...this.villageProgress, equippedSkin: id };
       writeVillageProgress(this.villageProgress);
-      applyPenguinSkin(this.penguinRig, id, this.scarfColor);
+      this.syncPenguinAppearance();
       soundEngine.playPathSelect();
       this.onVillageUpdate({ ...this.villageProgress });
       return true;
@@ -2247,14 +2530,106 @@ export class PenguinGameEngine {
       equippedSkin: id,
     };
     writeVillageProgress(this.villageProgress);
-    applyPenguinSkin(this.penguinRig, id, this.scarfColor);
+    this.syncPenguinAppearance();
     soundEngine.playPurchase();
     this.onVillageUpdate({ ...this.villageProgress });
     this.emitStats();
     return true;
   }
 
+  public buyOrEquipEquipment(id: EquipmentId): boolean {
+    const item = EQUIPMENT_ITEMS.find((e) => e.id === id);
+    if (!item) return false;
+
+    const alreadyOwned = this.villageProgress.unlockedEquipment.includes(id);
+    if (!alreadyOwned && this.villageProgress.fishBank < item.cost) {
+      return false;
+    }
+
+    const nextUnlocked = alreadyOwned
+      ? this.villageProgress.unlockedEquipment
+      : [...this.villageProgress.unlockedEquipment, id];
+    const nextBank = alreadyOwned
+      ? this.villageProgress.fishBank
+      : this.villageProgress.fishBank - item.cost;
+
+    let nextProgress: VillageProgress = {
+      ...this.villageProgress,
+      fishBank: nextBank,
+      unlockedEquipment: nextUnlocked,
+    };
+
+    if (item.slot === 'head') {
+      nextProgress = { ...nextProgress, equippedHead: id as HeadAccessoryId };
+    } else if (item.slot === 'scarf') {
+      nextProgress = { ...nextProgress, equippedScarf: id as ScarfAccessoryId };
+      if (id === 'scarf_crimson' || id === 'scarf_mustard') {
+        this.scarfColor = id === 'scarf_mustard' ? 'mustard' : 'red';
+        try {
+          localStorage.setItem(STORAGE_KEYS.SCARF_COLOR, this.scarfColor);
+        } catch {
+          // Ignore storage error
+        }
+      }
+    } else if (item.slot === 'gear') {
+      nextProgress = { ...nextProgress, equippedGear: id as GearAccessoryId };
+    } else if (item.slot === 'trail') {
+      nextProgress = { ...nextProgress, equippedTrail: id as TrailEffectId };
+    }
+
+    this.villageProgress = nextProgress;
+    writeVillageProgress(this.villageProgress);
+    this.syncPenguinAppearance();
+    if (alreadyOwned) {
+      soundEngine.playPathSelect();
+    } else {
+      soundEngine.playPurchase();
+    }
+    this.onVillageUpdate({ ...this.villageProgress });
+    this.emitStats();
+    return true;
+  }
+
+  public unequipEquipmentSlot(slot: EquipmentSlot): void {
+    if (slot === 'head') {
+      this.villageProgress = { ...this.villageProgress, equippedHead: 'none' };
+    } else if (slot === 'gear') {
+      this.villageProgress = { ...this.villageProgress, equippedGear: 'none' };
+    } else if (slot === 'trail') {
+      this.villageProgress = { ...this.villageProgress, equippedTrail: 'none' };
+    } else {
+      return;
+    }
+    writeVillageProgress(this.villageProgress);
+    this.syncPenguinAppearance();
+    soundEngine.playPathSelect();
+    this.onVillageUpdate({ ...this.villageProgress });
+  }
+
+  public previewAppearanceTemporary(options?: {
+    skinId?: PenguinSkinId;
+    head?: HeadAccessoryId;
+    scarf?: ScarfAccessoryId;
+    gear?: GearAccessoryId;
+    trail?: TrailEffectId;
+  }): void {
+    if (!options) {
+      this.previewTrailOverride = undefined;
+      this.syncPenguinAppearance();
+      return;
+    }
+    this.previewTrailOverride = options.trail;
+    applyPenguinAppearance(this.penguinRig, {
+      skinId: options.skinId ?? this.villageProgress.equippedSkin,
+      head: options.head ?? this.villageProgress.equippedHead,
+      scarf: options.scarf ?? this.villageProgress.equippedScarf,
+      gear: options.gear ?? this.villageProgress.equippedGear,
+    });
+  }
+
   public start(): void {
+    this.previewTrailOverride = undefined;
+    this.showcasePedestal.visible = false;
     this.villageDiorama.group.visible = false;
     this.worldTrackGroup.visible = true;
     this.resetRunState();
@@ -2284,10 +2659,14 @@ export class PenguinGameEngine {
   }
 
   public returnHome(): void {
+    this.previewTrailOverride = undefined;
+    this.showcasePedestal.visible = false;
     this.villageDiorama.group.visible = false;
     this.worldTrackGroup.visible = true;
     this.resetRunState();
     this.phase = 'start';
+    this.previewPose = 'idle';
+    this.previewYaw = Math.PI - 0.34;
     this.onPhaseChange('start');
     this.emitStats();
   }
@@ -2307,8 +2686,10 @@ export class PenguinGameEngine {
     this.crashTimer = 0;
     this.cameraShake = 0;
 
-    this.currentChapter = 2;
-    this.highestChapter = 2;
+    const dest = this.getSelectedDestinationDef();
+    this.stageDistanceOffset = dest.startStageOffset;
+    this.currentChapter = dest.biomeTheme;
+    this.highestChapter = dest.biomeTheme;
     this.currentZone = 'running';
     this.downhillBlend = 0;
     this.uphillBlend = 0;
@@ -2339,6 +2720,7 @@ export class PenguinGameEngine {
     this.auroraEnergy = 0;
     this.auroraDashRemaining = 0;
     this.auroraTrailSpawnAccum = 0;
+    this.equippedTrailAccum = 0;
 
     this.speed = BASE_SPEED;
     this.distance = 0;
@@ -2353,14 +2735,17 @@ export class PenguinGameEngine {
     this.isNewBest = false;
     this.chunksSpawned = 0;
     this.newlyUnlockedAchievements = [];
+    this.lastAchievementBonusCoins = 0;
 
     this.currentPath = 'frostbite_canyon';
     this.pathsExplored = new Set<PathTheme>(['frostbite_canyon']);
     this.activeChallenge = null;
 
     this.blizzardSurvived = false;
-    this.auroraVisited = false;
+    this.auroraVisited = dest.biomeTheme === 6;
+    this.adventureBranchTaken = false;
     this.windX = -0.4;
+    this.syncPenguinAppearance();
 
     this.mountainGroup.position.y = 0;
     this.mountainGroup.visible = true;
@@ -2572,6 +2957,7 @@ export class PenguinGameEngine {
       blizzardSurvived: this.blizzardSurvived,
       auroraVisited: this.auroraVisited,
       newlyUnlockedAchievements: this.newlyUnlockedAchievements,
+      achievementBonusCoins: this.lastAchievementBonusCoins,
       fishBank: this.villageProgress.fishBank,
       lastCrashReason: this.lastCrashReason,
       chapter: this.currentChapter,
@@ -2588,6 +2974,7 @@ export class PenguinGameEngine {
       auroraEnergy: Math.round(this.auroraEnergy),
       auroraDashRemaining: this.auroraDashRemaining,
       sharkDanger: this.sharkActive ? Math.round(this.sharkDanger * 100) / 100 : 0,
+      selectedDestination: this.villageProgress.selectedDestination,
     });
   }
 
@@ -2632,10 +3019,16 @@ export class PenguinGameEngine {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsedTime += dt;
 
-    if (this.phase === 'start') {
+    if (
+      this.phase === 'start' ||
+      this.phase === 'map' ||
+      this.phase === 'characters' ||
+      this.phase === 'equipment'
+    ) {
       this.updateStartIdle(dt);
-      this.updateAtmosphereForChapter(dt, 2);
-    } else if (this.phase === 'village') {
+      const previewChapter = this.getSelectedDestinationDef().biomeTheme;
+      this.updateAtmosphereForChapter(dt, previewChapter);
+    } else if (this.phase === 'village' || this.phase === 'shop') {
       this.updateVillageShowcase(dt);
       this.updateAtmosphereForChapter(dt, 2);
     } else if (this.phase === 'playing') {
@@ -2662,31 +3055,148 @@ export class PenguinGameEngine {
     }
   }
 
+  private emitEquippedTrail(dt: number, x: number, y: number, active: boolean): void {
+    const trail =
+      this.previewTrailOverride !== undefined
+        ? this.previewTrailOverride
+        : this.villageProgress.equippedTrail;
+    if (!active || trail === 'none') return;
+    this.equippedTrailAccum += dt;
+
+    if (trail === 'trail_aurora') {
+      if (this.equippedTrailAccum >= 0.065) {
+        this.equippedTrailAccum = 0;
+        this.spawnAuroraRibbon(x, y);
+      }
+    } else if (trail === 'trail_glowing_ice') {
+      if (this.equippedTrailAccum >= 0.06) {
+        this.equippedTrailAccum = 0;
+        this.spawnAuroraRibbon(x, y);
+        this.spawnBurst(x + (Math.random() - 0.5) * 0.45, Math.max(0.18, y + 0.35), 0.35, 'cyan', 1);
+      }
+    } else if (trail === 'trail_snow') {
+      if (this.equippedTrailAccum >= 0.055) {
+        this.equippedTrailAccum = 0;
+        this.spawnBurst(x + (Math.random() - 0.5) * 0.55, Math.max(0.15, y + 0.25), 0.4, 'snow', 2);
+      }
+    } else if (trail === 'trail_bubble') {
+      if (this.equippedTrailAccum >= 0.065) {
+        this.equippedTrailAccum = 0;
+        this.spawnBurst(x + (Math.random() - 0.5) * 0.5, Math.max(0.2, y + 0.45), 0.42, 'cyan', 2);
+      }
+    }
+  }
+
   private updateStartIdle(dt: number): void {
     const t = this.elapsedTime;
-    this.penguinRig.root.position.set(0, 0, 0);
-    this.penguinRig.root.rotation.set(0, 0.25, 0);
-    this.penguinRig.root.scale.set(1, 1, 1);
-    this.penguinRig.bodyPivot.position.y = 0.74 + Math.sin(t * 2.8) * 0.025;
-    this.penguinRig.bodyPivot.rotation.set(0, 0, 0);
-    this.penguinRig.headGroup.rotation.y = Math.sin(t * 1.1) * 0.14;
-    this.penguinRig.headGroup.rotation.z = Math.sin(t * 1.6) * 0.05;
-    this.penguinRig.leftFlipper.rotation.z = -0.28 + Math.sin(t * 2.8) * 0.1;
-    this.penguinRig.rightFlipper.rotation.z = 0.28 - Math.sin(t * 2.8) * 0.1;
-    this.penguinRig.scarfTailA.rotation.y = 0.26 + Math.sin(t * 4.2) * 0.1;
-    this.penguinRig.scarfTailB.rotation.y = -0.08 + Math.cos(t * 3.8) * 0.12;
+    const rig = this.penguinRig;
+    const isCloseShowcase = this.phase === 'characters' || this.phase === 'equipment';
+    const isPreviewActive =
+      this.phase === 'start' || this.phase === 'characters' || this.phase === 'equipment';
+    const baseY = isCloseShowcase ? 0.22 : 0;
 
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 54, 4, dt);
-    this.camera.updateProjectionMatrix();
-    this.camera.position.x = THREE.MathUtils.damp(
-      this.camera.position.x,
-      0.55 + Math.sin(t * 0.3) * 0.25,
-      3,
-      dt
+    this.showcasePedestal.visible = isCloseShowcase;
+    if (isCloseShowcase) {
+      this.showcasePedestal.rotation.y += dt * 0.14;
+      const ringMat = this.showcaseCrystalRing.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = 0.72 + Math.sin(t * 2.6) * 0.18;
+    }
+
+    rig.root.position.set(0, baseY, 0);
+    rig.root.rotation.set(0, this.previewYaw, 0);
+    rig.root.scale.set(1, 1, 1);
+
+    if (this.previewPose === 'run') {
+      this.previewRunCycle += dt * 11.5;
+      const stride = Math.sin(this.previewRunCycle);
+      const bob = Math.abs(stride) * 0.085;
+      rig.bodyPivot.position.y = 0.74 + bob;
+      rig.bodyPivot.rotation.set(-0.14, 0, stride * 0.09);
+      rig.headGroup.rotation.set(0.05, Math.sin(t * 2.2) * 0.08, 0);
+      rig.leftFoot.rotation.x = stride * 0.68;
+      rig.rightFoot.rotation.x = -stride * 0.68;
+      rig.leftFlipper.rotation.set(-stride * 0.4, 0, -0.32 + Math.cos(this.previewRunCycle) * 0.25);
+      rig.rightFlipper.rotation.set(stride * 0.4, 0, 0.32 - Math.cos(this.previewRunCycle) * 0.25);
+    } else if (this.previewPose === 'jump') {
+      const hop = Math.abs(Math.sin(t * 3.1));
+      rig.root.position.y = baseY + hop * 0.5;
+      rig.bodyPivot.position.y = 0.76;
+      rig.bodyPivot.rotation.set(Math.cos(t * 3.1) * 0.16, 0, 0);
+      rig.headGroup.rotation.set(-0.08, 0, 0);
+      rig.leftFoot.rotation.x = -0.35;
+      rig.rightFoot.rotation.x = -0.35;
+      rig.leftFlipper.rotation.set(0, 0, -1.25);
+      rig.rightFlipper.rotation.set(0, 0, 1.25);
+    } else if (this.previewPose === 'swim') {
+      const stroke = Math.sin(t * 7.5);
+      const strokeCos = Math.cos(t * 7.5);
+      rig.root.position.y = baseY + 0.35 + Math.sin(t * 2.4) * 0.08;
+      rig.bodyPivot.position.y = 0.64;
+      rig.bodyPivot.rotation.set(-1.32, 0, Math.sin(t * 2.6) * 0.12);
+      rig.headGroup.rotation.set(0.78, 0, 0);
+      rig.leftFlipper.rotation.set(-strokeCos * 0.4, 0, -1.0 + stroke * 0.44);
+      rig.rightFlipper.rotation.set(-strokeCos * 0.4, 0, 1.0 - stroke * 0.44);
+      rig.leftFoot.rotation.x = 0.55 + Math.sin(t * 11) * 0.28;
+      rig.rightFoot.rotation.x = 0.55 - Math.sin(t * 11) * 0.28;
+    } else if (this.previewPose === 'glide') {
+      const flutter = Math.sin(t * 9.5) * 0.08;
+      rig.root.position.y = baseY + 0.38 + Math.sin(t * 2.2) * 0.07;
+      rig.bodyPivot.position.y = 0.72;
+      rig.bodyPivot.rotation.set(-0.56, 0, Math.sin(t * 1.8) * 0.1);
+      rig.headGroup.rotation.set(0.42, 0, 0);
+      rig.leftFlipper.rotation.set(0.12, 0, -1.52 + flutter);
+      rig.rightFlipper.rotation.set(0.12, 0, 1.52 - flutter);
+      rig.leftFoot.rotation.x = 0.55;
+      rig.rightFoot.rotation.x = 0.55;
+    } else {
+      rig.bodyPivot.position.y = 0.74 + Math.sin(t * 2.6) * 0.028;
+      rig.bodyPivot.rotation.set(0, 0, Math.sin(t * 1.4) * 0.02);
+      rig.headGroup.rotation.set(
+        Math.sin(t * 1.5) * 0.04,
+        Math.sin(t * 1.1) * 0.16,
+        Math.sin(t * 1.6) * 0.05
+      );
+      rig.leftFoot.rotation.set(0, 0, 0);
+      rig.rightFoot.rotation.set(0, 0, 0);
+      rig.leftFlipper.rotation.set(0, 0, -0.28 + Math.sin(t * 2.6) * 0.1);
+      rig.rightFlipper.rotation.set(0, 0, 0.28 - Math.sin(t * 2.6) * 0.1);
+    }
+
+    rig.scarfTailA.rotation.y = 0.26 + Math.sin(t * 4.2) * 0.1;
+    rig.scarfTailB.rotation.y = -0.08 + Math.cos(t * 3.8) * 0.12;
+    (rig.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
+      0.18,
+      0.62 - (rig.root.position.y - baseY) * 0.35
     );
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 2.4, 4, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, 4.65, 4, dt);
-    this.camera.lookAt(0, 1.32, -16);
+    rig.contactShadow.position.y = baseY + 0.02 - rig.root.position.y;
+
+    if (isPreviewActive && (this.previewPose !== 'idle' || this.phase === 'equipment')) {
+      this.emitEquippedTrail(dt, 0, rig.root.position.y + 0.18, true);
+    }
+
+    const aspect = this.camera.aspect || 1;
+    const isNarrow = aspect < 0.95;
+    const targetFov = isCloseShowcase ? (isNarrow ? 45 : 42) : 48;
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
+    this.camera.updateProjectionMatrix();
+
+    if (isCloseShowcase) {
+      const targetCamZ = isNarrow ? 5.35 : 4.45;
+      const targetCamY = isNarrow ? 1.24 : 1.38;
+      const lookY = isNarrow ? 0.66 : 0.88;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, 0.0, 5, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 5, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 5, dt);
+      this.camera.lookAt(0, lookY, 0);
+    } else {
+      const targetX = aspect >= 1.1 ? -0.45 + Math.sin(t * 0.3) * 0.12 : 0.0;
+      const targetLookX = aspect >= 1.1 ? -0.45 : 0.0;
+      const targetLookY = isNarrow ? 0.72 : 0.95;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, 3.5, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.56, 4, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, isNarrow ? 5.1 : 4.6, 4, dt);
+      this.camera.lookAt(targetLookX, targetLookY, 0);
+    }
   }
 
   private updateVillageShowcase(dt: number): void {
@@ -2895,8 +3405,8 @@ export class PenguinGameEngine {
   }
 
   private updateGameplay(dt: number): void {
-    // Smooth, uninterrupted climate & movement zone transitions based on distance traveled
-    const stage = this.getStageForDistance(this.distance);
+    // Smooth, uninterrupted climate & movement zone transitions based on distance traveled + destination offset
+    const stage = this.getStageForDistance(this.distance + this.stageDistanceOffset);
     const prevShark = this.sharkActive;
 
     if (stage.biome !== this.currentChapter) {
@@ -3053,6 +3563,8 @@ export class PenguinGameEngine {
         this.auroraTrailSpawnAccum = 0;
         this.spawnAuroraRibbon(this.currentX + this.windSwayOffset, this.posY);
       }
+    } else {
+      this.emitEquippedTrail(dt, this.currentX + this.windSwayOffset, this.posY, true);
     }
 
     if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
@@ -3283,6 +3795,9 @@ export class PenguinGameEngine {
       if (chunk.isForkChunk && !chunk.forkTriggered && chunk.group.position.z >= -0.2) {
         chunk.forkTriggered = true;
         this.activeBranch = this.targetLane <= 0 ? 'safe' : 'adventure';
+        if (this.activeBranch === 'adventure') {
+          this.adventureBranchTaken = true;
+        }
         this.branchChunksRemaining = 3;
         soundEngine.playPathSelect();
       }
@@ -4079,6 +4594,10 @@ export class PenguinGameEngine {
   private evaluateAchievements(finalDist: number): AchievementDef[] {
     const earned: string[] = [];
     if (finalDist >= 150) earned.push('first_steps');
+    if (finalDist >= 350) earned.push('flock_guardian');
+    if (this.adventureBranchTaken) earned.push('abyss_runner');
+    if (this.blizzardSurvived) earned.push('storm_survivor');
+    if (this.auroraVisited) earned.push('aurora_witness');
     if (this.fishCount >= 35) earned.push('fish_collector');
 
     const newlyUnlocked: AchievementDef[] = [];
@@ -4134,13 +4653,17 @@ export class PenguinGameEngine {
     }
 
     this.newlyUnlockedAchievements = this.evaluateAchievements(finalDist);
+    this.lastAchievementBonusCoins = this.newlyUnlockedAchievements.reduce(
+      (sum, a) => sum + a.rewardCoins,
+      0
+    );
     const updatedAchievements = [
       ...this.villageProgress.unlockedAchievements,
       ...this.newlyUnlockedAchievements.map((a) => a.id),
     ];
     this.villageProgress = {
       ...this.villageProgress,
-      fishBank: this.villageProgress.fishBank + this.fishCount,
+      fishBank: this.villageProgress.fishBank + this.fishCount + this.lastAchievementBonusCoins,
       totalRescuedAllTime: this.villageProgress.totalRescuedAllTime + this.rescuedCount,
       totalRuns: this.villageProgress.totalRuns + 1,
       unlockedAchievements: updatedAchievements,

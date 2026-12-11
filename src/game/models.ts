@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import {
   CollectibleType,
+  GearAccessoryId,
+  HeadAccessoryId,
   LANE_WIDTH,
   ObstacleType,
   PENGUIN_SKINS,
   PenguinSkinId,
+  ScarfAccessoryId,
   ScarfColor,
   TransitionLandmarkType,
   VillageItemId,
@@ -14,18 +17,34 @@ export interface PenguinRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
   headGroup: THREE.Group;
+  torsoMesh: THREE.Mesh;
+  bellyMesh: THREE.Mesh;
+  tailMesh: THREE.Mesh;
+  faceMesh: THREE.Mesh;
+  beakMesh: THREE.Mesh;
+  cheeks: THREE.Mesh[];
+  scarfGroup: THREE.Group;
+  scarfTailA: THREE.Mesh;
+  scarfTailB: THREE.Mesh;
   leftFlipper: THREE.Group;
   rightFlipper: THREE.Group;
   leftFoot: THREE.Group;
   rightFoot: THREE.Group;
-  scarfTailA: THREE.Mesh;
-  scarfTailB: THREE.Mesh;
   shieldBubble: THREE.Mesh;
   contactShadow: THREE.Mesh;
   materials: PenguinMaterials;
-  crownGroup: THREE.Group;
-  gogglesGroup: THREE.Group;
-  tuftGroup: THREE.Group;
+  // Species-specific anatomical features
+  emperorPatchGroup: THREE.Group;
+  emperorBeakStripe: THREE.Mesh;
+  kingPatchGroup: THREE.Group;
+  gentooStripeGroup: THREE.Group;
+  adelieEyeRingGroup: THREE.Group;
+  rockhopperCrestGroup: THREE.Group;
+  // Equipment anchors & accessory groups
+  headAccessoryAnchor: THREE.Group;
+  gearAnchor: THREE.Group;
+  headAccessories: Record<Exclude<HeadAccessoryId, 'none'>, THREE.Group>;
+  gearAccessories: Record<Exclude<GearAccessoryId, 'none'>, THREE.Group>;
   snowboardGroup: THREE.Group;
 }
 
@@ -33,20 +52,205 @@ export interface PenguinMaterials {
   plumage: THREE.MeshStandardMaterial;
   belly: THREE.MeshStandardMaterial;
   beakAndFeet: THREE.MeshStandardMaterial;
+  feet: THREE.MeshStandardMaterial;
   scarf: THREE.MeshStandardMaterial;
+  scarfTrim: THREE.MeshStandardMaterial;
   eyeBlack: THREE.MeshStandardMaterial;
   eyeWhite: THREE.MeshBasicMaterial;
   cheek: THREE.MeshStandardMaterial;
   shield: THREE.MeshPhysicalMaterial;
 }
 
-const SCARF_HEX_MAP: Record<ScarfColor, number> = {
-  red: 0xdc4c4c,
-  mustard: 0xeab308,
+const SCARF_COLOR_CONFIG: Record<ScarfAccessoryId, { main: number; trim: number; emissive: number }> = {
+  scarf_crimson: { main: 0xdc4c4c, trim: 0xb93838, emissive: 0x000000 },
+  scarf_mustard: { main: 0xeab308, trim: 0xc28e06, emissive: 0x000000 },
+  scarf_glacier: { main: 0x22d3ee, trim: 0x0ea5e9, emissive: 0x083344 },
+  scarf_aurora: { main: 0x34d399, trim: 0xa855f7, emissive: 0x0f5132 },
 };
 
 export function applyPenguinScarfColor(rig: PenguinRig, color: ScarfColor): void {
-  rig.materials.scarf.color.setHex(SCARF_HEX_MAP[color]);
+  const scarfId: ScarfAccessoryId = color === 'mustard' ? 'scarf_mustard' : 'scarf_crimson';
+  applyPenguinScarfAccessory(rig, scarfId);
+}
+
+export function applyPenguinScarfAccessory(rig: PenguinRig, scarfId: ScarfAccessoryId): void {
+  const cfg = SCARF_COLOR_CONFIG[scarfId] ?? SCARF_COLOR_CONFIG.scarf_crimson;
+  rig.materials.scarf.color.setHex(cfg.main);
+  rig.materials.scarf.emissive.setHex(cfg.emissive);
+  rig.materials.scarf.emissiveIntensity = cfg.emissive > 0 ? 0.28 : 0;
+  rig.materials.scarfTrim.color.setHex(cfg.trim);
+  rig.materials.scarfTrim.emissive.setHex(cfg.emissive > 0 ? 0x581c87 : 0x000000);
+  rig.materials.scarfTrim.emissiveIntensity = cfg.emissive > 0 ? 0.32 : 0;
+}
+
+interface SpeciesProportions {
+  sx: number;
+  sy: number;
+  sz: number;
+  headScale: [number, number, number];
+  beakScale: [number, number, number];
+  beakPos: [number, number, number];
+  showFacePatch: boolean;
+  showCheeks: boolean;
+}
+
+const SPECIES_PROPORTIONS: Record<PenguinSkinId, SpeciesProportions> = {
+  classic: {
+    sx: 1.0,
+    sy: 1.0,
+    sz: 1.0,
+    headScale: [1.0, 1.0, 1.0],
+    beakScale: [1.0, 1.0, 1.0],
+    beakPos: [0, -0.035, -0.39],
+    showFacePatch: true,
+    showCheeks: true,
+  },
+  emperor: {
+    sx: 1.15,
+    sy: 1.14,
+    sz: 1.15,
+    headScale: [0.98, 0.96, 1.0],
+    beakScale: [0.84, 0.72, 1.38],
+    beakPos: [0, -0.04, -0.42],
+    showFacePatch: false,
+    showCheeks: false,
+  },
+  king: {
+    sx: 0.9,
+    sy: 1.24,
+    sz: 0.92,
+    headScale: [0.92, 1.04, 0.96],
+    beakScale: [0.76, 0.64, 1.56],
+    beakPos: [0, -0.045, -0.45],
+    showFacePatch: false,
+    showCheeks: false,
+  },
+  gentoo: {
+    sx: 1.02,
+    sy: 1.05,
+    sz: 1.0,
+    headScale: [1.0, 0.98, 1.0],
+    beakScale: [1.02, 0.92, 1.14],
+    beakPos: [0, -0.035, -0.41],
+    showFacePatch: true,
+    showCheeks: false,
+  },
+  adelie: {
+    sx: 0.95,
+    sy: 0.92,
+    sz: 0.98,
+    headScale: [0.98, 0.95, 1.0],
+    beakScale: [0.94, 0.88, 0.84],
+    beakPos: [0, -0.04, -0.37],
+    showFacePatch: false,
+    showCheeks: false,
+  },
+  rockhopper: {
+    sx: 0.94,
+    sy: 0.92,
+    sz: 0.96,
+    headScale: [0.98, 0.96, 0.98],
+    beakScale: [1.02, 0.94, 0.92],
+    beakPos: [0, -0.035, -0.38],
+    showFacePatch: true,
+    showCheeks: false,
+  },
+  little_blue: {
+    sx: 0.82,
+    sy: 0.78,
+    sz: 0.84,
+    headScale: [0.96, 0.94, 0.96],
+    beakScale: [0.82, 0.76, 0.82],
+    beakPos: [0, -0.04, -0.36],
+    showFacePatch: true,
+    showCheeks: true,
+  },
+};
+
+export interface PenguinAppearanceOptions {
+  skinId: PenguinSkinId;
+  head?: HeadAccessoryId;
+  scarf?: ScarfAccessoryId;
+  gear?: GearAccessoryId;
+}
+
+export function applyPenguinAppearance(
+  rig: PenguinRig,
+  options: PenguinAppearanceOptions
+): void {
+  const skin = PENGUIN_SKINS.find((s) => s.id === options.skinId) ?? PENGUIN_SKINS[0];
+  const props = SPECIES_PROPORTIONS[skin.id] ?? SPECIES_PROPORTIONS.classic;
+
+  rig.materials.plumage.color.setHex(skin.plumageHex);
+  rig.materials.belly.color.setHex(skin.bellyHex);
+  rig.materials.beakAndFeet.color.setHex(skin.beakHex);
+  rig.materials.feet.color.setHex(skin.feetHex);
+
+  // Scarf color comes from equipped scarf accessory
+  applyPenguinScarfAccessory(rig, options.scarf ?? 'scarf_crimson');
+
+  // Anatomical body scaling while keeping feet anchored at y = -0.58 inside bodyPivot
+  const dy = props.sy - 1;
+  rig.torsoMesh.scale.set(props.sx, props.sy, props.sz);
+  rig.torsoMesh.position.set(0, dy * 0.42, 0);
+
+  rig.bellyMesh.scale.set(props.sx, props.sy, props.sz);
+  rig.bellyMesh.position.set(0, -0.04 + dy * 0.42, -0.18 * props.sz);
+
+  rig.tailMesh.position.set(0, -0.34 + dy * 0.2, 0.42 * props.sz);
+
+  rig.headGroup.position.set(0, 0.54 + dy * 0.86, -0.02);
+  rig.headGroup.scale.set(
+    props.headScale[0] * (0.92 + props.sx * 0.08),
+    props.headScale[1] * (0.94 + props.sy * 0.06),
+    props.headScale[2] * (0.92 + props.sz * 0.08)
+  );
+
+  rig.faceMesh.visible = props.showFacePatch;
+  rig.cheeks.forEach((c) => {
+    c.visible = props.showCheeks;
+  });
+
+  rig.beakMesh.scale.set(...props.beakScale);
+  rig.beakMesh.position.set(...props.beakPos);
+
+  rig.scarfGroup.position.set(0, 0.34 + dy * 0.72, 0);
+  rig.scarfGroup.scale.set(props.sx * 0.98, 1.0, props.sz * 0.98);
+
+  rig.leftFlipper.position.set(-0.46 * props.sx, 0.2 + dy * 0.46, 0);
+  rig.leftFlipper.scale.set(1, 0.94 + props.sy * 0.06, 1);
+  rig.rightFlipper.position.set(0.46 * props.sx, 0.2 + dy * 0.46, 0);
+  rig.rightFlipper.scale.set(1, 0.94 + props.sy * 0.06, 1);
+
+  rig.leftFoot.position.set(-0.19 * props.sx, -0.58, 0.02);
+  rig.rightFoot.position.set(0.19 * props.sx, -0.58, 0.02);
+  const footScale = skin.id === 'little_blue' ? 0.84 : skin.id === 'emperor' ? 1.12 : 1.0;
+  rig.leftFoot.scale.setScalar(footScale);
+  rig.rightFoot.scale.setScalar(footScale);
+
+  // Species-exclusive anatomy
+  rig.emperorPatchGroup.visible = skin.id === 'emperor';
+  rig.emperorBeakStripe.visible = skin.id === 'emperor';
+  rig.kingPatchGroup.visible = skin.id === 'king';
+  rig.gentooStripeGroup.visible = skin.id === 'gentoo';
+  rig.adelieEyeRingGroup.visible = skin.id === 'adelie';
+  rig.rockhopperCrestGroup.visible = skin.id === 'rockhopper';
+
+  // Head & Body Gear Accessories + per-species fit tuning
+  const headId = options.head ?? 'none';
+  const gearId = options.gear ?? 'none';
+
+  // Slightly lift head hats on Rockhopper so yellow eyebrow crests still peek cleanly
+  rig.headAccessoryAnchor.position.set(0, skin.id === 'rockhopper' ? 0.03 : 0, 0);
+  (Object.keys(rig.headAccessories) as Array<Exclude<HeadAccessoryId, 'none'>>).forEach((key) => {
+    rig.headAccessories[key].visible = key === headId;
+  });
+
+  rig.gearAnchor.position.set(0, dy * 0.42, 0);
+  rig.gearAnchor.scale.set(props.sx, props.sy, props.sz);
+  (Object.keys(rig.gearAccessories) as Array<Exclude<GearAccessoryId, 'none'>>).forEach((key) => {
+    rig.gearAccessories[key].visible = key === gearId;
+  });
 }
 
 export function applyPenguinSkin(
@@ -54,16 +258,10 @@ export function applyPenguinSkin(
   skinId: PenguinSkinId,
   scarfColor: ScarfColor = 'red'
 ): void {
-  const skin = PENGUIN_SKINS.find((s) => s.id === skinId) ?? PENGUIN_SKINS[0];
-  rig.materials.plumage.color.setHex(skinId === 'classic' ? 0x263445 : skin.plumageHex);
-  rig.materials.scarf.color.setHex(
-    skinId === 'classic' ? SCARF_HEX_MAP[scarfColor] : skin.scarfHex
-  );
-  rig.materials.beakAndFeet.color.setHex(skinId === 'classic' ? 0xf59247 : skin.beakHex);
-
-  rig.crownGroup.visible = skinId === 'emperor';
-  rig.gogglesGroup.visible = skinId === 'blizzard_ace';
-  rig.tuftGroup.visible = skinId === 'aurora';
+  applyPenguinAppearance(rig, {
+    skinId,
+    scarf: scarfColor === 'mustard' ? 'scarf_mustard' : 'scarf_crimson',
+  });
 }
 
 export function createPenguin(shadowTexture: THREE.Texture): {
@@ -91,10 +289,20 @@ export function createPenguin(shadowTexture: THREE.Texture): {
       roughness: 0.45,
       metalness: 0.02,
     }),
+    feet: new THREE.MeshStandardMaterial({
+      color: 0xf59247,
+      roughness: 0.48,
+      metalness: 0.02,
+    }),
     scarf: new THREE.MeshStandardMaterial({
-      color: SCARF_HEX_MAP.red,
+      color: SCARF_COLOR_CONFIG.scarf_crimson.main,
       roughness: 0.86,
       metalness: 0.0,
+    }),
+    scarfTrim: new THREE.MeshStandardMaterial({
+      color: SCARF_COLOR_CONFIG.scarf_crimson.trim,
+      roughness: 0.82,
+      metalness: 0.04,
     }),
     eyeBlack: new THREE.MeshStandardMaterial({
       color: 0x131922,
@@ -120,35 +328,40 @@ export function createPenguin(shadowTexture: THREE.Texture): {
   };
 
   const geos: THREE.BufferGeometry[] = [];
+  const extraMats: THREE.Material[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geos.push(g);
     return g;
   };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    extraMats.push(m);
+    return m;
+  };
 
-  // 1. Cute rounded torso
+  // 1. Torso
   const torsoGeo = trackGeo(new THREE.SphereGeometry(0.49, 24, 18));
   torsoGeo.scale(1.04, 1.18, 0.96);
-  const torso = new THREE.Mesh(torsoGeo, mats.plumage);
-  torso.castShadow = true;
-  torso.receiveShadow = true;
-  bodyPivot.add(torso);
+  const torsoMesh = new THREE.Mesh(torsoGeo, mats.plumage);
+  torsoMesh.castShadow = true;
+  torsoMesh.receiveShadow = true;
+  bodyPivot.add(torsoMesh);
 
-  // 2. Crisp belly patch
+  // 2. Belly patch
   const bellyGeo = trackGeo(new THREE.SphereGeometry(0.44, 22, 16));
   bellyGeo.scale(0.86, 1.05, 0.68);
-  const belly = new THREE.Mesh(bellyGeo, mats.belly);
-  belly.position.set(0, -0.04, -0.18);
-  belly.receiveShadow = true;
-  bodyPivot.add(belly);
+  const bellyMesh = new THREE.Mesh(bellyGeo, mats.belly);
+  bellyMesh.position.set(0, -0.04, -0.18);
+  bellyMesh.receiveShadow = true;
+  bodyPivot.add(bellyMesh);
 
-  // 3. Cute tail tuft
+  // 3. Tail tuft
   const tailGeo = trackGeo(new THREE.SphereGeometry(0.16, 14, 12));
   tailGeo.scale(1.0, 0.8, 1.35);
-  const tail = new THREE.Mesh(tailGeo, mats.plumage);
-  tail.position.set(0, -0.34, 0.42);
-  tail.rotation.x = 0.35;
-  tail.castShadow = true;
-  bodyPivot.add(tail);
+  const tailMesh = new THREE.Mesh(tailGeo, mats.plumage);
+  tailMesh.position.set(0, -0.34, 0.42);
+  tailMesh.rotation.x = 0.35;
+  tailMesh.castShadow = true;
+  bodyPivot.add(tailMesh);
 
   // 4. Expressive Head Group
   const headGroup = new THREE.Group();
@@ -164,15 +377,16 @@ export function createPenguin(shadowTexture: THREE.Texture): {
 
   const faceGeo = trackGeo(new THREE.SphereGeometry(0.31, 20, 16));
   faceGeo.scale(0.9, 0.82, 0.58);
-  const face = new THREE.Mesh(faceGeo, mats.belly);
-  face.position.set(0, -0.04, -0.18);
-  headGroup.add(face);
+  const faceMesh = new THREE.Mesh(faceGeo, mats.belly);
+  faceMesh.position.set(0, -0.04, -0.18);
+  headGroup.add(faceMesh);
 
   const eyeGeo = trackGeo(new THREE.SphereGeometry(0.066, 14, 12));
   const catchGeoMain = trackGeo(new THREE.SphereGeometry(0.023, 10, 10));
   const catchGeoSub = trackGeo(new THREE.SphereGeometry(0.011, 8, 8));
   const cheekGeo = trackGeo(new THREE.SphereGeometry(0.058, 12, 10));
   cheekGeo.scale(1.25, 0.78, 0.45);
+  const cheeks: THREE.Mesh[] = [];
 
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, mats.eyeBlack);
@@ -190,44 +404,180 @@ export function createPenguin(shadowTexture: THREE.Texture): {
     const cheek = new THREE.Mesh(cheekGeo, mats.cheek);
     cheek.position.set(side * 0.225, -0.045, -0.27);
     headGroup.add(cheek);
+    cheeks.push(cheek);
   }
 
   const beakGeo = trackGeo(new THREE.SphereGeometry(0.11, 16, 12));
   beakGeo.scale(1.1, 0.72, 1.55);
-  const beak = new THREE.Mesh(beakGeo, mats.beakAndFeet);
-  beak.position.set(0, -0.035, -0.39);
-  beak.castShadow = true;
-  headGroup.add(beak);
+  const beakMesh = new THREE.Mesh(beakGeo, mats.beakAndFeet);
+  beakMesh.position.set(0, -0.035, -0.39);
+  beakMesh.castShadow = true;
+  headGroup.add(beakMesh);
 
-  // 5. Cozy Winter Scarf
+  // --- Species-Specific Anatomical Features ---
+  // Emperor: Golden-yellow auricular ear & neck gradient patches + pink-orange mandible accent
+  const emperorGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xfbb03b, roughness: 0.62, metalness: 0.02 })
+  );
+  const emperorCreamMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.74, metalness: 0.0 })
+  );
+  const emperorPinkStripeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf47260, roughness: 0.42, metalness: 0.04 })
+  );
+  const emperorPatchGroup = new THREE.Group();
+  for (const side of [-1, 1]) {
+    const earPatch = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.14, 14, 12)),
+      emperorGoldMat
+    );
+    earPatch.scale.set(0.42, 1.35, 1.05);
+    earPatch.position.set(side * 0.34, -0.08, -0.09);
+    earPatch.rotation.z = side * -0.22;
+    emperorPatchGroup.add(earPatch);
+
+    const neckGlow = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.13, 12, 10)),
+      emperorCreamMat
+    );
+    neckGlow.scale.set(0.65, 1.1, 0.72);
+    neckGlow.position.set(side * 0.22, -0.24, -0.2);
+    emperorPatchGroup.add(neckGlow);
+  }
+  emperorPatchGroup.visible = false;
+  headGroup.add(emperorPatchGroup);
+
+  const emperorBeakStripe = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.055, 12, 10)),
+    emperorPinkStripeMat
+  );
+  emperorBeakStripe.scale.set(0.85, 0.38, 1.85);
+  emperorBeakStripe.position.set(0, -0.065, -0.45);
+  emperorBeakStripe.visible = false;
+  headGroup.add(emperorBeakStripe);
+
+  // King: Vivid teardrop orange ear-to-chest crest patches + curved beak accent
+  const kingOrangeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xff6b1a, roughness: 0.56, metalness: 0.02 })
+  );
+  const kingPatchGroup = new THREE.Group();
+  for (const side of [-1, 1]) {
+    const earSpoon = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.145, 14, 12)),
+      kingOrangeMat
+    );
+    earSpoon.scale.set(0.45, 1.48, 0.92);
+    earSpoon.position.set(side * 0.33, -0.06, -0.07);
+    earSpoon.rotation.z = side * -0.28;
+    kingPatchGroup.add(earSpoon);
+
+    const bibFlare = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.13, 12, 10)),
+      kingOrangeMat
+    );
+    bibFlare.scale.set(0.85, 0.9, 0.58);
+    bibFlare.position.set(side * 0.14, -0.25, -0.24);
+    kingPatchGroup.add(bibFlare);
+  }
+  const kingBeakAccent = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.05, 10, 8)),
+    kingOrangeMat
+  );
+  kingBeakAccent.scale.set(0.88, 0.42, 1.65);
+  kingBeakAccent.position.set(0, -0.068, -0.45);
+  kingPatchGroup.add(kingBeakAccent);
+  kingPatchGroup.visible = false;
+  headGroup.add(kingPatchGroup);
+
+  // Gentoo: Signature bright white headband stripe across the crown from eye to eye
+  const gentooStripeGroup = new THREE.Group();
+  const crownBandGeo = trackGeo(new THREE.TorusGeometry(0.35, 0.068, 10, 22, Math.PI * 1.05));
+  const crownBand = new THREE.Mesh(crownBandGeo, mats.belly);
+  crownBand.position.set(0, 0.04, -0.04);
+  crownBand.rotation.z = -0.025;
+  crownBand.rotation.x = 0.24;
+  gentooStripeGroup.add(crownBand);
+  for (const side of [-1, 1]) {
+    const flare = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), mats.belly);
+    flare.scale.set(0.65, 1.15, 1.1);
+    flare.position.set(side * 0.25, 0.14, -0.21);
+    gentooStripeGroup.add(flare);
+  }
+  gentooStripeGroup.visible = false;
+  headGroup.add(gentooStripeGroup);
+
+  // Adélie: Crisp white orbital eye rings around black head
+  const adelieEyeRingGroup = new THREE.Group();
+  const ringGeo = trackGeo(new THREE.TorusGeometry(0.078, 0.022, 8, 18));
+  for (const side of [-1, 1]) {
+    const eyeRing = new THREE.Mesh(ringGeo, mats.eyeWhite);
+    eyeRing.position.set(side * 0.155, 0.05, -0.342);
+    eyeRing.rotation.y = side * 0.22;
+    adelieEyeRingGroup.add(eyeRing);
+  }
+  adelieEyeRingGroup.visible = false;
+  headGroup.add(adelieEyeRingGroup);
+
+  // Rockhopper: Spiky golden-yellow eyebrow crests + dark head crest tuft
+  const crestGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.48, metalness: 0.04 })
+  );
+  const rockhopperCrestGroup = new THREE.Group();
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const feather = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(0.042 - i * 0.005, 0.26 + i * 0.04, 7)),
+        crestGoldMat
+      );
+      feather.position.set(side * (0.21 + i * 0.055), 0.19 + i * 0.035, -0.18 + i * 0.11);
+      feather.rotation.z = -side * (0.78 + i * 0.18);
+      feather.rotation.x = -0.35 - i * 0.14;
+      rockhopperCrestGroup.add(feather);
+    }
+  }
+  for (let t = -1; t <= 1; t++) {
+    const spike = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.052, 0.2, 6)), mats.plumage);
+    spike.position.set(t * 0.07, 0.37, 0.02 - Math.abs(t) * 0.04);
+    spike.rotation.z = -t * 0.24;
+    spike.rotation.x = -0.25;
+    rockhopperCrestGroup.add(spike);
+  }
+  rockhopperCrestGroup.visible = false;
+  headGroup.add(rockhopperCrestGroup);
+
+  // 5. Cozy Winter Scarf (grouped so it moves cleanly with neck height)
+  const scarfGroup = new THREE.Group();
+  scarfGroup.position.set(0, 0.34, 0);
+  bodyPivot.add(scarfGroup);
+
   const scarfRingGeo = trackGeo(new THREE.TorusGeometry(0.34, 0.088, 14, 26));
   const scarfRing = new THREE.Mesh(scarfRingGeo, mats.scarf);
   scarfRing.rotation.x = Math.PI / 2;
-  scarfRing.position.set(0, 0.34, -0.01);
+  scarfRing.position.set(0, 0, -0.01);
   scarfRing.castShadow = true;
-  bodyPivot.add(scarfRing);
+  scarfGroup.add(scarfRing);
 
   const scarfKnotGeo = trackGeo(new THREE.SphereGeometry(0.095, 14, 12));
   scarfKnotGeo.scale(1.15, 0.95, 0.9);
-  const scarfKnot = new THREE.Mesh(scarfKnotGeo, mats.scarf);
-  scarfKnot.position.set(0.14, 0.33, 0.28);
-  bodyPivot.add(scarfKnot);
+  const scarfKnot = new THREE.Mesh(scarfKnotGeo, mats.scarfTrim);
+  scarfKnot.position.set(0.14, -0.01, 0.28);
+  scarfGroup.add(scarfKnot);
 
   const scarfTailGeo = trackGeo(new THREE.CapsuleGeometry(0.046, 0.34, 6, 12));
   scarfTailGeo.rotateX(Math.PI / 2);
   scarfTailGeo.translate(0, 0, 0.19);
   const scarfTailA = new THREE.Mesh(scarfTailGeo, mats.scarf);
-  scarfTailA.position.set(0.16, 0.34, 0.22);
+  scarfTailA.position.set(0.16, 0, 0.22);
   scarfTailA.rotation.set(-0.22, 0.26, 0);
   scarfTailA.castShadow = true;
-  bodyPivot.add(scarfTailA);
+  scarfGroup.add(scarfTailA);
 
-  const scarfTailB = new THREE.Mesh(scarfTailGeo, mats.scarf);
+  const scarfTailB = new THREE.Mesh(scarfTailGeo, mats.scarfTrim);
   scarfTailB.scale.set(0.88, 0.9, 0.78);
-  scarfTailB.position.set(0.07, 0.31, 0.24);
+  scarfTailB.position.set(0.07, -0.03, 0.24);
   scarfTailB.rotation.set(-0.34, -0.08, 0);
   scarfTailB.castShadow = true;
-  bodyPivot.add(scarfTailB);
+  scarfGroup.add(scarfTailB);
 
   // 6. Flippers
   const flipperGeo = trackGeo(new THREE.SphereGeometry(0.15, 16, 12));
@@ -250,86 +600,273 @@ export function createPenguin(shadowTexture: THREE.Texture): {
   rightFlipper.rotation.z = 0.28;
   bodyPivot.add(rightFlipper);
 
-  // 7. Rounded Orange Feet
+  // 7. Rounded Feet
   const footGeo = trackGeo(new THREE.SphereGeometry(0.12, 14, 10));
   footGeo.scale(0.92, 0.48, 1.35);
   footGeo.translate(0, -0.1, -0.05);
 
   const leftFoot = new THREE.Group();
   leftFoot.position.set(-0.19, -0.58, 0.02);
-  const leftFootMesh = new THREE.Mesh(footGeo, mats.beakAndFeet);
+  const leftFootMesh = new THREE.Mesh(footGeo, mats.feet);
   leftFootMesh.castShadow = true;
   leftFoot.add(leftFootMesh);
   bodyPivot.add(leftFoot);
 
   const rightFoot = new THREE.Group();
   rightFoot.position.set(0.19, -0.58, 0.02);
-  const rightFootMesh = new THREE.Mesh(footGeo, mats.beakAndFeet);
+  const rightFootMesh = new THREE.Mesh(footGeo, mats.feet);
   rightFootMesh.castShadow = true;
   rightFoot.add(rightFootMesh);
   bodyPivot.add(rightFoot);
 
-  // Optional skin accessories
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xf4c752,
-    roughness: 0.3,
-    metalness: 0.55,
-  });
-  const goggleFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4d63,
-    roughness: 0.5,
-    metalness: 0.25,
-  });
-  const goggleLensMat = new THREE.MeshPhysicalMaterial({
-    color: 0x7ae3f7,
-    roughness: 0.14,
-    metalness: 0.1,
-    clearcoat: 0.9,
-  });
-  const crownGroup = new THREE.Group();
-  crownGroup.position.set(0, 0.36, -0.02);
-  const crownBase = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.1, 12)),
-    goldMat
-  );
-  crownGroup.add(crownBase);
-  for (let i = 0; i < 4; i++) {
-    const angle = (i / 4) * Math.PI * 2;
-    const spike = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.055, 0.14, 8)), goldMat);
-    spike.position.set(Math.cos(angle) * 0.13, 0.09, Math.sin(angle) * 0.13);
-    crownGroup.add(spike);
-  }
-  crownGroup.visible = false;
-  headGroup.add(crownGroup);
+  // --- Equipment: Head Accessories (parented to headGroup via headAccessoryAnchor) ---
+  const headAccessoryAnchor = new THREE.Group();
+  headGroup.add(headAccessoryAnchor);
 
-  const gogglesGroup = new THREE.Group();
-  gogglesGroup.position.set(0, 0.12, -0.24);
-  const strap = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.34, 0.03, 8, 22)), goggleFrameMat);
-  strap.rotation.x = Math.PI / 2;
-  strap.position.set(0, 0.0, 0.22);
-  gogglesGroup.add(strap);
+  const capBlueMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x22a6e0, roughness: 0.82, metalness: 0.02 })
+  );
+  const capPomMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9, metalness: 0.0 })
+  );
+  const hatLeatherMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x9c6638, roughness: 0.72, metalness: 0.05 })
+  );
+  const hatFurMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xe9dfd3, roughness: 0.92, metalness: 0.0 })
+  );
+  const hatBandMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.68, metalness: 0.08 })
+  );
+  const goggleFrameMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x3b4d63, roughness: 0.45, metalness: 0.3 })
+  );
+  const goggleLensMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x7ae3f7,
+      emissive: 0x0e7490,
+      emissiveIntensity: 0.22,
+      roughness: 0.12,
+      metalness: 0.1,
+      clearcoat: 0.95,
+      transparent: true,
+      opacity: 0.88,
+    })
+  );
+  const headbandMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: 0.78, metalness: 0.04 })
+  );
+  const crystalGemMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 0.52,
+      roughness: 0.14,
+      metalness: 0.15,
+      clearcoat: 1.0,
+    })
+  );
+
+  // 1) Winter Cap
+  const winterCapGroup = new THREE.Group();
+  const capDome = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.365, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+    capBlueMat
+  );
+  capDome.position.set(0, 0.12, 0.02);
+  capDome.rotation.x = 0.16;
+  capDome.castShadow = true;
+  winterCapGroup.add(capDome);
+  const capCuff = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.355, 0.068, 10, 24)), capPomMat);
+  capCuff.rotation.x = Math.PI / 2 + 0.16;
+  capCuff.position.set(0, 0.14, 0.01);
+  winterCapGroup.add(capCuff);
+  const capPom = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.115, 14, 12)), capPomMat);
+  capPom.position.set(0, 0.49, 0.1);
+  capPom.castShadow = true;
+  winterCapGroup.add(capPom);
+  winterCapGroup.visible = false;
+  headAccessoryAnchor.add(winterCapGroup);
+
+  // 2) Polar Explorer Hat
+  const explorerHatGroup = new THREE.Group();
+  const hatCrown = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 0.24, 16)),
+    hatLeatherMat
+  );
+  hatCrown.position.set(0, 0.33, 0.02);
+  hatCrown.castShadow = true;
+  explorerHatGroup.add(hatCrown);
+  const hatBrim = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.5, 0.52, 0.045, 20)),
+    hatLeatherMat
+  );
+  hatBrim.position.set(0, 0.22, 0.01);
+  hatBrim.rotation.x = 0.06;
+  hatBrim.castShadow = true;
+  explorerHatGroup.add(hatBrim);
+  const hatBand = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.348, 0.348, 0.06, 16)),
+    hatBandMat
+  );
+  hatBand.position.set(0, 0.26, 0.02);
+  explorerHatGroup.add(hatBand);
   for (const side of [-1, 1]) {
+    const earFlap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.12, 12, 10)), hatFurMat);
+    earFlap.scale.set(0.45, 1.35, 0.85);
+    earFlap.position.set(side * 0.36, 0.1, 0.04);
+    explorerHatGroup.add(earFlap);
+  }
+  explorerHatGroup.visible = false;
+  headAccessoryAnchor.add(explorerHatGroup);
+
+  // 3) Glacier Aviator Goggles
+  const gogglesGroup = new THREE.Group();
+  const strap = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.375, 0.032, 8, 24)), goggleFrameMat);
+  strap.rotation.x = Math.PI / 2;
+  strap.position.set(0, 0.13, 0);
+  gogglesGroup.add(strap);
+  const bridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.03, 0.04)), goggleFrameMat);
+  bridge.position.set(0, 0.13, -0.35);
+  gogglesGroup.add(bridge);
+  for (const side of [-1, 1]) {
+    const rim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.088, 0.018, 8, 16)),
+      goggleFrameMat
+    );
+    rim.position.set(side * 0.13, 0.13, -0.35);
+    rim.rotation.y = side * -0.18;
+    gogglesGroup.add(rim);
     const lens = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 14)),
+      trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 14)),
       goggleLensMat
     );
     lens.rotation.x = Math.PI / 2;
-    lens.position.set(side * 0.12, 0.04, -0.06);
+    lens.rotation.z = side * 0.18;
+    lens.position.set(side * 0.13, 0.13, -0.35);
     gogglesGroup.add(lens);
   }
   gogglesGroup.visible = false;
-  headGroup.add(gogglesGroup);
+  headAccessoryAnchor.add(gogglesGroup);
 
-  const tuftGroup = new THREE.Group();
-  tuftGroup.position.set(0, 0.24, -0.04);
+  // 4) Aurora Headband
+  const headbandGroup = new THREE.Group();
+  const bandMesh = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.365, 0.055, 10, 24)),
+    headbandMat
+  );
+  bandMesh.rotation.x = Math.PI / 2 + 0.12;
+  bandMesh.position.set(0, 0.15, 0);
+  headbandGroup.add(bandMesh);
+  const bandGem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.075, 0)), crystalGemMat);
+  bandGem.scale.set(0.85, 1.15, 0.55);
+  bandGem.position.set(0.24, 0.18, -0.28);
+  headbandGroup.add(bandGem);
+  headbandGroup.visible = false;
+  headAccessoryAnchor.add(headbandGroup);
+
+  // --- Equipment: Body Accessories (parented to bodyPivot via gearAnchor) ---
+  const gearAnchor = new THREE.Group();
+  bodyPivot.add(gearAnchor);
+
+  const canvasPackMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xb97441, roughness: 0.76, metalness: 0.04 })
+  );
+  const packTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.82, metalness: 0.05 })
+  );
+  const brassMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf4c752, roughness: 0.3, metalness: 0.65 })
+  );
+  const parkaMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1f6e8c, roughness: 0.72, metalness: 0.04 })
+  );
+  const crystalPackMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x264b6e, roughness: 0.48, metalness: 0.18 })
+  );
+
+  // 1) Adventure Backpack
+  const backpackGroup = new THREE.Group();
+  const packMain = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.5, 0.28)), canvasPackMat);
+  packMain.position.set(0, 0.02, 0.45);
+  packMain.castShadow = true;
+  backpackGroup.add(packMain);
+  const packFlap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.14, 0.3)), packTrimMat);
+  packFlap.position.set(0, 0.22, 0.46);
+  backpackGroup.add(packFlap);
+  const packBedroll = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.1, 0.1, 0.48, 12)),
+    hatFurMat
+  );
+  packBedroll.rotation.z = Math.PI / 2;
+  packBedroll.position.set(0, 0.33, 0.45);
+  backpackGroup.add(packBedroll);
+  const packBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.08, 0.05)), brassMat);
+  packBuckle.position.set(0, 0.12, 0.61);
+  backpackGroup.add(packBuckle);
   for (const side of [-1, 1]) {
-    const plume = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.055, 0.26, 8)), mats.scarf);
-    plume.position.set(side * 0.22, 0.08, 0.02);
-    plume.rotation.z = -side * 0.72;
-    tuftGroup.add(plume);
+    const strapLoop = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.24, 0.032, 8, 16)),
+      packTrimMat
+    );
+    strapLoop.rotation.y = Math.PI / 2;
+    strapLoop.position.set(side * 0.22, 0.1, 0.22);
+    backpackGroup.add(strapLoop);
   }
-  tuftGroup.visible = false;
-  headGroup.add(tuftGroup);
+  backpackGroup.visible = false;
+  gearAnchor.add(backpackGroup);
+
+  // 2) Explorer Parka Vest Outfit
+  const outfitGroup = new THREE.Group();
+  const vestShell = new THREE.Mesh(
+    trackGeo(
+      new THREE.CylinderGeometry(0.39, 0.51, 0.66, 20, 1, true, Math.PI * 0.18, Math.PI * 1.64)
+    ),
+    parkaMat
+  );
+  vestShell.rotation.y = Math.PI;
+  vestShell.position.set(0, -0.04, 0);
+  vestShell.castShadow = true;
+  outfitGroup.add(vestShell);
+  const furCollar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.38, 0.072, 10, 22)), hatFurMat);
+  furCollar.rotation.x = Math.PI / 2;
+  furCollar.position.set(0, 0.28, 0.01);
+  outfitGroup.add(furCollar);
+  const belt = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.495, 0.042, 8, 22)), packTrimMat);
+  belt.rotation.x = Math.PI / 2;
+  belt.position.set(0, -0.22, 0);
+  outfitGroup.add(belt);
+  const beltBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.1, 0.06)), brassMat);
+  beltBuckle.position.set(0, -0.22, -0.5);
+  outfitGroup.add(beltBuckle);
+  outfitGroup.visible = false;
+  gearAnchor.add(outfitGroup);
+
+  // 3) Crystal Lantern Pack
+  const crystalPackGroup = new THREE.Group();
+  const cFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.44, 0.48, 0.22)), crystalPackMat);
+  cFrame.position.set(0, 0.02, 0.44);
+  cFrame.castShadow = true;
+  crystalPackGroup.add(cFrame);
+  const cShard = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.19, 0)), crystalGemMat);
+  cShard.scale.set(0.85, 1.4, 0.85);
+  cShard.position.set(0, 0.12, 0.56);
+  crystalPackGroup.add(cShard);
+  for (const side of [-1, 1]) {
+    const sideShard = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.075, 0.24, 5)), crystalGemMat);
+    sideShard.position.set(side * 0.17, 0.26, 0.5);
+    sideShard.rotation.z = -side * 0.35;
+    crystalPackGroup.add(sideShard);
+    const strapLoop = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.24, 0.03, 8, 16)),
+      crystalPackMat
+    );
+    strapLoop.rotation.y = Math.PI / 2;
+    strapLoop.position.set(side * 0.22, 0.1, 0.22);
+    crystalPackGroup.add(strapLoop);
+  }
+  crystalPackGroup.visible = false;
+  gearAnchor.add(crystalPackGroup);
 
   const shieldGeo = trackGeo(new THREE.SphereGeometry(0.95, 20, 16));
   const shieldBubble = new THREE.Mesh(shieldGeo, mats.shield);
@@ -340,16 +877,12 @@ export function createPenguin(shadowTexture: THREE.Texture): {
   // Cute stylized storybook snowboard for Mountain Downhill zone
   const snowboardGroup = new THREE.Group();
   snowboardGroup.position.set(0, 0.055, 0);
-  const boardDeckMat = new THREE.MeshStandardMaterial({
-    color: 0x1e88b8,
-    roughness: 0.24,
-    metalness: 0.14,
-  });
-  const boardTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xf59247,
-    roughness: 0.42,
-    metalness: 0.08,
-  });
+  const boardDeckMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e88b8, roughness: 0.24, metalness: 0.14 })
+  );
+  const boardTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf59247, roughness: 0.42, metalness: 0.08 })
+  );
   const boardShape = createRoundedRectShape(0.46, 1.55, 0.21);
   const boardGeo = trackGeo(
     new THREE.ExtrudeGeometry(boardShape, {
@@ -373,12 +906,14 @@ export function createPenguin(shadowTexture: THREE.Texture): {
   root.add(snowboardGroup);
 
   const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.5, 1.5));
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTexture,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.65,
-  });
+  const shadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: shadowTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.65,
+    })
+  );
   const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.02;
@@ -389,29 +924,47 @@ export function createPenguin(shadowTexture: THREE.Texture): {
       root,
       bodyPivot,
       headGroup,
+      torsoMesh,
+      bellyMesh,
+      tailMesh,
+      faceMesh,
+      beakMesh,
+      cheeks,
+      scarfGroup,
+      scarfTailA,
+      scarfTailB,
       leftFlipper,
       rightFlipper,
       leftFoot,
       rightFoot,
-      scarfTailA,
-      scarfTailB,
       shieldBubble,
       contactShadow,
       materials: mats,
-      crownGroup,
-      gogglesGroup,
-      tuftGroup,
+      emperorPatchGroup,
+      emperorBeakStripe,
+      kingPatchGroup,
+      gentooStripeGroup,
+      adelieEyeRingGroup,
+      rockhopperCrestGroup,
+      headAccessoryAnchor,
+      gearAnchor,
+      headAccessories: {
+        winter_cap: winterCapGroup,
+        explorer_hat: explorerHatGroup,
+        goggles: gogglesGroup,
+        headband: headbandGroup,
+      },
+      gearAccessories: {
+        adventure_backpack: backpackGroup,
+        explorer_outfit: outfitGroup,
+        crystal_pack: crystalPackGroup,
+      },
       snowboardGroup,
     },
     dispose: () => {
       geos.forEach((g) => g.dispose());
       Object.values(mats).forEach((m) => m.dispose());
-      goldMat.dispose();
-      goggleFrameMat.dispose();
-      goggleLensMat.dispose();
-      boardDeckMat.dispose();
-      boardTrimMat.dispose();
-      shadowMat.dispose();
+      extraMats.forEach((m) => m.dispose());
     },
   };
 }
